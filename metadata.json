@@ -1,0 +1,6 @@
+{
+  "name": "SmartDesk AI",
+  "description": "AI-powered secure digital workspace for business executives and professionals with encrypted notes, Gmail and Calendar intelligence, document analysis, personal knowledge base, and local/private deployment controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

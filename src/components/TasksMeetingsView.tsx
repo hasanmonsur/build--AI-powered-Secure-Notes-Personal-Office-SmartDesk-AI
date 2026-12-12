@@ -1,0 +1,626 @@
+import { useState } from 'react';
+import {
+  Plus,
+  Calendar,
+  CheckSquare,
+  Trash2,
+  RefreshCw,
+  Clock,
+  MapPin,
+} from 'lucide-react';
+import { ExecutiveMeeting, ExecutiveTask } from '../types/smartdesk';
+import {
+  createMeeting,
+  createTask,
+  deleteMeeting,
+  deleteTask,
+  updateMeetingStatus,
+  updateTaskStatus,
+} from '../lib/firestoreStore';
+import {
+  CALENDAR_EVENTS_SCOPE,
+  createGoogleCalendarEvent,
+  fetchUpcomingCalendarEvents,
+  GoogleCalendarEventItem,
+  hasWorkspaceScope,
+  isInsufficientScopeError,
+} from '../lib/workspaceApi';
+import { ConfirmDialog } from './ConfirmDialog';
+
+interface TasksMeetingsViewProps {
+  uid: string;
+  accessToken: string | null;
+  grantedScopes: string[];
+  tasks: ExecutiveTask[];
+  meetings: ExecutiveMeeting[];
+  onTasksChanged: () => Promise<void>;
+  onMeetingsChanged: () => Promise<void>;
+  onReconnectGoogle: () => Promise<{
+    accessToken: string | null;
+    grantedScopes: string[];
+  }>;
+}
+
+export function TasksMeetingsView({
+  uid,
+  accessToken,
+  grantedScopes,
+  tasks,
+  meetings,
+  onTasksChanged,
+  onMeetingsChanged,
+  onReconnectGoogle,
+}: TasksMeetingsViewProps) {
+  const [taskFilter, setTaskFilter] = useState<'all' | 'todo' | 'in_progress' | 'done'>('all');
+  const [taskTitle, setTaskTitle] = useState('');
+  const [taskCategory, setTaskCategory] = useState<'business' | 'personal'>('business');
+  const [taskPriority, setTaskPriority] = useState<'high' | 'medium' | 'low'>('medium');
+  const [taskDue, setTaskDue] = useState('');
+
+  const [meetingTitle, setMeetingTitle] = useState('');
+  const [meetingStart, setMeetingStart] = useState('');
+  const [meetingEnd, setMeetingEnd] = useState('');
+  const [meetingLocation, setMeetingLocation] = useState('');
+  const [meetingAgenda, setMeetingAgenda] = useState('');
+  const [syncToGoogle, setSyncToGoogle] = useState(false);
+
+  const [calendarEvents, setCalendarEvents] = useState<GoogleCalendarEventItem[]>([]);
+  const [syncingCal, setSyncingCal] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  const [confirmCalCreate, setConfirmCalCreate] = useState<{
+    title: string;
+    startTime: string;
+    endTime: string;
+    location: string;
+    agenda: string;
+  } | null>(null);
+  const [creatingCal, setCreatingCal] = useState(false);
+  const [deleteTaskTarget, setDeleteTaskTarget] = useState<ExecutiveTask | null>(null);
+  const [deleteMeetingTarget, setDeleteMeetingTarget] = useState<ExecutiveMeeting | null>(null);
+
+  const handleCreateTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!taskTitle.trim()) return;
+    setError(null);
+    try {
+      await createTask(uid, {
+        title: taskTitle.trim(),
+        notes: '',
+        category: taskCategory,
+        priority: taskPriority,
+        status: 'todo',
+        dueDate: taskDue,
+        source: 'manual',
+      });
+      setTaskTitle('');
+      setTaskDue('');
+      await onTasksChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create task.');
+    }
+  };
+
+  const hasCalendarScope = hasWorkspaceScope(grantedScopes, CALENDAR_EVENTS_SCOPE);
+
+  const ensureCalendarAuth = async (): Promise<string | null> => {
+    setError(null);
+    if (accessToken && (grantedScopes.length === 0 || hasCalendarScope)) {
+      return accessToken;
+    }
+    try {
+      const res = await onReconnectGoogle();
+      if (!res.accessToken) {
+        setError('Google did not return an access token. Please try authorizing again.');
+        return null;
+      }
+      if (
+        res.grantedScopes.length > 0 &&
+        !hasWorkspaceScope(res.grantedScopes, CALENDAR_EVENTS_SCOPE)
+      ) {
+        setError(
+          'Google Calendar permission was not granted. In the Google popup, please check the Calendar & Gmail permission boxes before continuing.'
+        );
+        return null;
+      }
+      return res.accessToken;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Google Calendar authorization failed.');
+      return null;
+    }
+  };
+
+  const handleSyncCalendar = async () => {
+    setError(null);
+    const tokenToUse = await ensureCalendarAuth();
+    if (!tokenToUse) return;
+    setSyncingCal(true);
+    try {
+      const events = await fetchUpcomingCalendarEvents(tokenToUse, 12);
+      setCalendarEvents(events);
+      setStatusMsg(`Loaded ${events.length} upcoming Google Calendar event(s).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Calendar sync failed.');
+    } finally {
+      setSyncingCal(false);
+    }
+  };
+
+  const handleCreateMeetingSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!meetingTitle.trim() || !meetingStart || !meetingEnd) return;
+
+    if (syncToGoogle) {
+      const tokenToUse = await ensureCalendarAuth();
+      if (!tokenToUse) return;
+      setConfirmCalCreate({
+        title: meetingTitle.trim(),
+        startTime: meetingStart,
+        endTime: meetingEnd,
+        location: meetingLocation.trim(),
+        agenda: meetingAgenda.trim(),
+      });
+      return;
+    }
+
+    await persistMeeting(undefined);
+  };
+
+  const persistMeeting = async (externalCalendarId?: string) => {
+    setError(null);
+    try {
+      await createMeeting(uid, {
+        title: meetingTitle.trim(),
+        startTime: meetingStart,
+        endTime: meetingEnd,
+        location: meetingLocation.trim(),
+        agenda: meetingAgenda.trim(),
+        status: 'scheduled',
+        externalCalendarId,
+      });
+      setMeetingTitle('');
+      setMeetingStart('');
+      setMeetingEnd('');
+      setMeetingLocation('');
+      setMeetingAgenda('');
+      await onMeetingsChanged();
+      setStatusMsg(
+        externalCalendarId
+          ? 'Meeting created in Google Calendar and saved to SmartDesk.'
+          : 'Meeting saved to SmartDesk schedule.'
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save meeting.');
+    }
+  };
+
+  const visibleTasks = tasks.filter((t) => {
+    if (t.status === 'archived') return false;
+    if (taskFilter === 'all') return true;
+    return t.status === taskFilter;
+  });
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Tasks & Executive Meetings
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Action tracking combined with Google Calendar meeting synchronization
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleSyncCalendar}
+          disabled={syncingCal}
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-700 hover:bg-blue-800 text-white whitespace-nowrap shrink-0 disabled:opacity-50"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${syncingCal ? 'animate-spin' : ''}`} />
+          <span>
+            {!accessToken
+              ? 'Connect Calendar'
+              : grantedScopes.length > 0 && !hasCalendarScope
+                ? 'Grant Calendar Permission'
+                : 'Sync Google Calendar'}
+          </span>
+        </button>
+      </div>
+
+      {error && (
+        <div className="p-3.5 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/50 text-xs text-red-700 dark:text-red-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <p className="font-medium">{error}</p>
+            {(isInsufficientScopeError(error) || /permission/i.test(error)) && (
+              <p className="text-[11px] opacity-90">
+                Please grant Google Calendar and Gmail scopes by selecting all permission checkboxes in the Google consent screen.
+              </p>
+            )}
+          </div>
+          {(isInsufficientScopeError(error) || /permission/i.test(error)) && (
+            <button
+              type="button"
+              onClick={async () => {
+                setError(null);
+                try {
+                  const res = await onReconnectGoogle();
+                  if (!res.accessToken) return;
+                  if (
+                    res.grantedScopes.length > 0 &&
+                    !hasWorkspaceScope(res.grantedScopes, CALENDAR_EVENTS_SCOPE)
+                  ) {
+                    setError(
+                      'Google Calendar permission was not granted. Please check all permission boxes in the Google popup.'
+                    );
+                    return;
+                  }
+                  setSyncingCal(true);
+                  const events = await fetchUpcomingCalendarEvents(res.accessToken, 12);
+                  setCalendarEvents(events);
+                  setStatusMsg(`Loaded ${events.length} upcoming Google Calendar event(s).`);
+                } catch (err) {
+                  setError(
+                    err instanceof Error ? err.message : 'Google Calendar authorization failed.'
+                  );
+                } finally {
+                  setSyncingCal(false);
+                }
+              }}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-700 hover:bg-red-800 text-white whitespace-nowrap shrink-0"
+            >
+              Grant Calendar & Gmail Permissions
+            </button>
+          )}
+        </div>
+      )}
+      {statusMsg && (
+        <div className="p-3.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-xs text-emerald-700 dark:text-emerald-300">
+          {statusMsg}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Tasks Column */}
+        <section className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-2">
+              <CheckSquare className="w-4 h-4 text-blue-600" />
+              <h2 className="text-sm font-semibold">Action Tasks</h2>
+            </div>
+            <div className="flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-slate-950 rounded-lg">
+              {(['all', 'todo', 'in_progress', 'done'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setTaskFilter(st)}
+                  className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                    taskFilter === st
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {st === 'in_progress' ? 'Active' : st.charAt(0).toUpperCase() + st.slice(1)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <form onSubmit={handleCreateTask} className="space-y-2.5">
+            <input
+              type="text"
+              required
+              value={taskTitle}
+              onChange={(e) => setTaskTitle(e.target.value)}
+              placeholder="New executive task or deliverable..."
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+            />
+            <div className="grid grid-cols-3 gap-2">
+              <select
+                value={taskCategory}
+                onChange={(e) => setTaskCategory(e.target.value as 'business' | 'personal')}
+                className="px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+              >
+                <option value="business">Business</option>
+                <option value="personal">Personal</option>
+              </select>
+              <select
+                value={taskPriority}
+                onChange={(e) => setTaskPriority(e.target.value as 'high' | 'medium' | 'low')}
+                className="px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+              >
+                <option value="high">High Priority</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+              <input
+                type="date"
+                value={taskDue}
+                onChange={(e) => setTaskDue(e.target.value)}
+                className="px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono"
+              />
+            </div>
+            <button
+              type="submit"
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Task</span>
+            </button>
+          </form>
+
+          <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[420px] overflow-y-auto">
+            {visibleTasks.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
+                No tasks in this view.
+              </p>
+            ) : (
+              visibleTasks.map((task) => (
+                <div key={task.id} className="py-3 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={task.status === 'done'}
+                      onChange={async () => {
+                        await updateTaskStatus(
+                          uid,
+                          task.id,
+                          task.status === 'done' ? 'todo' : 'done'
+                        );
+                        await onTasksChanged();
+                      }}
+                      className="mt-1 rounded border-slate-300 dark:border-slate-700 text-blue-700"
+                    />
+                    <div className="min-w-0">
+                      <p
+                        className={`text-sm font-medium ${
+                          task.status === 'done'
+                            ? 'line-through text-slate-400'
+                            : 'text-slate-900 dark:text-slate-100'
+                        }`}
+                      >
+                        {task.title}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {task.category} · {task.priority} · {task.source}
+                        {task.dueDate ? ` · Due ${task.dueDate}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTaskTarget(task)}
+                    className="p-1.5 rounded text-slate-400 hover:text-red-600"
+                    aria-label={`Delete task ${task.title}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+
+        {/* Meetings Column */}
+        <section className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-blue-600" />
+              <h2 className="text-sm font-semibold">Meetings & Calendar</h2>
+            </div>
+            <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+              {meetings.length} internal · {calendarEvents.length} Google
+            </span>
+          </div>
+
+          <form onSubmit={handleCreateMeetingSubmit} className="space-y-2.5">
+            <input
+              type="text"
+              required
+              value={meetingTitle}
+              onChange={(e) => setMeetingTitle(e.target.value)}
+              placeholder="Meeting title (e.g. Q1 Board Strategy Review)"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">Start</label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={meetingStart}
+                  onChange={(e) => setMeetingStart(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">End</label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={meetingEnd}
+                  onChange={(e) => setMeetingEnd(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono"
+                />
+              </div>
+            </div>
+            <input
+              type="text"
+              value={meetingLocation}
+              onChange={(e) => setMeetingLocation(e.target.value)}
+              placeholder="Location or video link"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+            />
+            <textarea
+              rows={2}
+              value={meetingAgenda}
+              onChange={(e) => setMeetingAgenda(e.target.value)}
+              placeholder="Meeting agenda / briefing notes..."
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+            />
+            <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <input
+                type="checkbox"
+                checked={syncToGoogle}
+                onChange={(e) => setSyncToGoogle(e.target.checked)}
+                className="rounded border-slate-300 dark:border-slate-700"
+              />
+              <span>Also create event on my Google Calendar</span>
+            </label>
+            <button
+              type="submit"
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold rounded-lg bg-blue-700 hover:bg-blue-800 text-white"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Schedule Meeting</span>
+            </button>
+          </form>
+
+          <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[380px] overflow-y-auto">
+            {calendarEvents.map((ev) => (
+              <div key={ev.id} className="py-3 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                    {ev.summary}
+                  </p>
+                  <span className="text-[11px] font-medium text-blue-700 dark:text-blue-400 shrink-0">
+                    Google Calendar
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums flex items-center gap-1.5">
+                  <Clock className="w-3 h-3 shrink-0" />
+                  <span>{ev.start ? new Date(ev.start).toLocaleString() : 'All day'}</span>
+                </p>
+                {ev.location && (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                    <MapPin className="w-3 h-3 shrink-0" />
+                    <span>{ev.location}</span>
+                  </p>
+                )}
+              </div>
+            ))}
+
+            {meetings.map((m) => (
+              <div key={m.id} className="py-3 flex items-start justify-between gap-3">
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                    {m.title}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                    {m.startTime} · {m.status}
+                  </p>
+                  {m.agenda && (
+                    <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2">
+                      {m.agenda}
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {m.status === 'scheduled' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await updateMeetingStatus(uid, m.id, 'completed');
+                        await onMeetingsChanged();
+                      }}
+                      className="px-2 py-1 text-[11px] font-medium rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      Complete
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setDeleteMeetingTarget(m)}
+                    className="p-1.5 rounded text-slate-400 hover:text-red-600"
+                    aria-label={`Delete meeting ${m.title}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+
+      <ConfirmDialog
+        open={Boolean(confirmCalCreate)}
+        title="Confirm Google Calendar Event Creation"
+        description="This will add a new event directly to your primary Google Calendar."
+        details={
+          confirmCalCreate
+            ? [
+                `Event: ${confirmCalCreate.title}`,
+                `Start: ${confirmCalCreate.startTime}`,
+                `End: ${confirmCalCreate.endTime}`,
+                confirmCalCreate.location ? `Location: ${confirmCalCreate.location}` : '',
+              ].filter(Boolean)
+            : undefined
+        }
+        confirmLabel="Create Calendar Event"
+        busy={creatingCal}
+        onCancel={() => setConfirmCalCreate(null)}
+        onConfirm={async () => {
+          if (!confirmCalCreate) return;
+          setCreatingCal(true);
+          try {
+            const tokenToUse = await ensureCalendarAuth();
+            if (!tokenToUse) {
+              setConfirmCalCreate(null);
+              return;
+            }
+            const created = await createGoogleCalendarEvent(tokenToUse, {
+              summary: confirmCalCreate.title,
+              startIso: confirmCalCreate.startTime,
+              endIso: confirmCalCreate.endTime,
+              location: confirmCalCreate.location,
+              description: confirmCalCreate.agenda,
+            });
+            setConfirmCalCreate(null);
+            await persistMeeting(created.id);
+            const events = await fetchUpcomingCalendarEvents(tokenToUse, 12);
+            setCalendarEvents(events);
+          } catch (err) {
+            setConfirmCalCreate(null);
+            setError(err instanceof Error ? err.message : 'Failed to create Google Calendar event.');
+          } finally {
+            setCreatingCal(false);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTaskTarget)}
+        title="Delete Task"
+        description="Permanently delete this task from your workspace?"
+        details={deleteTaskTarget ? [deleteTaskTarget.title] : undefined}
+        confirmLabel="Delete"
+        danger
+        onCancel={() => setDeleteTaskTarget(null)}
+        onConfirm={async () => {
+          if (!deleteTaskTarget) return;
+          await deleteTask(uid, deleteTaskTarget.id);
+          setDeleteTaskTarget(null);
+          await onTasksChanged();
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteMeetingTarget)}
+        title="Delete Meeting"
+        description="Remove this meeting record from your SmartDesk schedule?"
+        details={deleteMeetingTarget ? [deleteMeetingTarget.title] : undefined}
+        confirmLabel="Delete"
+        danger
+        onCancel={() => setDeleteMeetingTarget(null)}
+        onConfirm={async () => {
+          if (!deleteMeetingTarget) return;
+          await deleteMeeting(uid, deleteMeetingTarget.id);
+          setDeleteMeetingTarget(null);
+          await onMeetingsChanged();
+        }}
+      />
+    </div>
+  );
+}

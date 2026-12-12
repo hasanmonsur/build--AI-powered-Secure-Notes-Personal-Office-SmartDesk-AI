@@ -1,0 +1,385 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'aiMode', 'deploymentRegion', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'roleTitle', 'organization',
+          'vaultSalt', 'vaultVerifier', 'aiMode', 'localEndpoint',
+          'localModel', 'deploymentRegion', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('roleTitle' in data) || (data.roleTitle is string && data.roleTitle.size() <= 120))
+        && (!('organization' in data) || (data.organization is string && data.organization.size() <= 120))
+        && (!('vaultSalt' in data) || (data.vaultSalt is string && data.vaultSalt.size() <= 128))
+        && (!('vaultVerifier' in data) || (data.vaultVerifier is string && data.vaultVerifier.size() <= 256))
+        && data.aiMode in ['cloud_gemini', 'local_ollama']
+        && (!('localEndpoint' in data) || (data.localEndpoint is string && data.localEndpoint.size() <= 256))
+        && (!('localModel' in data) || (data.localModel is string && data.localModel.size() <= 120))
+        && data.deploymentRegion in ['us-east', 'eu-frankfurt', 'on-premise']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateAccount(data) {
+      return data.keys().hasAll(['ownerId', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'email', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 256
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEncryptedNote(data) {
+      return data.keys().hasAll([
+          'ownerId', 'category', 'sensitivity', 'titlePreview',
+          'ciphertext', 'iv', 'salt', 'pinned', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'category', 'sensitivity', 'titlePreview',
+          'ciphertext', 'iv', 'salt', 'pinned', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.category in ['personal', 'business']
+        && data.sensitivity in ['standard', 'confidential', 'restricted']
+        && data.titlePreview is string && data.titlePreview.size() >= 1 && data.titlePreview.size() <= 160
+        && data.ciphertext is string && data.ciphertext.size() >= 1 && data.ciphertext.size() <= 120000
+        && data.iv is string && data.iv.size() >= 1 && data.iv.size() <= 64
+        && data.salt is string && data.salt.size() >= 1 && data.salt.size() <= 64
+        && data.pinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExecutiveTask(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'category', 'priority',
+          'status', 'source', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'notes', 'category', 'priority',
+          'status', 'dueDate', 'source', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000))
+        && data.category in ['personal', 'business']
+        && data.priority in ['high', 'medium', 'low']
+        && data.status in ['todo', 'in_progress', 'done', 'archived']
+        && (!('dueDate' in data) || (data.dueDate is string && data.dueDate.size() <= 40))
+        && data.source in ['manual', 'email', 'meeting', 'document']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExecutiveMeeting(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'startTime', 'endTime',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'startTime', 'endTime', 'location',
+          'agenda', 'status', 'externalCalendarId', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.startTime is string && data.startTime.size() >= 1 && data.startTime.size() <= 64
+        && data.endTime is string && data.endTime.size() >= 1 && data.endTime.size() <= 64
+        && (!('location' in data) || (data.location is string && data.location.size() <= 200))
+        && (!('agenda' in data) || (data.agenda is string && data.agenda.size() <= 4000))
+        && data.status in ['scheduled', 'completed', 'cancelled']
+        && (!('externalCalendarId' in data) || (data.externalCalendarId is string && data.externalCalendarId.size() <= 200))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScheduledMessage(data) {
+      return data.keys().hasAll([
+          'ownerId', 'channel', 'recipient', 'subject',
+          'body', 'scheduledFor', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'channel', 'recipient', 'subject',
+          'body', 'scheduledFor', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.channel in ['gmail', 'corporate_mail', 'executive_memo']
+        && data.recipient is string && data.recipient.size() >= 1 && data.recipient.size() <= 256
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 240
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 12000
+        && data.scheduledFor is string && data.scheduledFor.size() >= 1 && data.scheduledFor.size() <= 64
+        && data.status in ['scheduled', 'sent', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidKnowledgeEntry(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'category', 'summary',
+          'content', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'category', 'summary',
+          'content', 'sourceFilename', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.category in ['strategy', 'legal', 'finance', 'operations', 'personal', 'document_analysis']
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 1500
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 30000
+        && (!('sourceFilename' in data) || (data.sourceFilename is string && data.sourceFilename.size() <= 200))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmailConnector(data) {
+      return data.keys().hasAll([
+          'ownerId', 'provider', 'label', 'emailAddress',
+          'host', 'port', 'useTls', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'provider', 'label', 'emailAddress',
+          'host', 'port', 'useTls', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.provider in ['imap_smtp', 'exchange', 'proton_bridge', 'custom_relay']
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
+        && data.emailAddress is string && data.emailAddress.size() >= 3 && data.emailAddress.size() <= 256
+        && data.host is string && data.host.size() >= 1 && data.host.size() <= 200
+        && data.port is int && data.port >= 1 && data.port <= 65535
+        && data.useTls is bool
+        && data.status in ['configured', 'paused']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailySummary(data) {
+      return data.keys().hasAll([
+          'ownerId', 'dateKey', 'focusHeadline', 'summaryText',
+          'taskCount', 'meetingCount', 'emailCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'dateKey', 'focusHeadline', 'summaryText',
+          'taskCount', 'meetingCount', 'emailCount', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 20
+        && data.focusHeadline is string && data.focusHeadline.size() >= 1 && data.focusHeadline.size() <= 240
+        && data.summaryText is string && data.summaryText.size() >= 1 && data.summaryText.size() <= 8000
+        && data.taskCount is int && data.taskCount >= 0 && data.taskCount <= 10000
+        && data.meetingCount is int && data.meetingCount >= 0 && data.meetingCount <= 1000
+        && data.emailCount is int && data.emailCount >= 0 && data.emailCount <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Connection check doc
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isOwner(userId) && isValidId(userId);
+      allow create: if isVerifiedUser() && isOwner(userId) && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() && isOwner(userId) && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'roleTitle', 'organization', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['vaultSalt', 'vaultVerifier', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['aiMode', 'localEndpoint', 'localModel', 'deploymentRegion', 'updatedAt'])
+        );
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(docId);
+        allow list: if isVerifiedUser() && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && isValidPrivateAccount(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && isValidPrivateAccount(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(docId);
+      }
+
+      match /notes/{noteId} {
+        allow get: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(noteId);
+        allow list: if isVerifiedUser() && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(noteId)
+          && isValidEncryptedNote(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(noteId)
+          && isValidEncryptedNote(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['category', 'sensitivity', 'titlePreview', 'ciphertext', 'iv', 'salt', 'pinned', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(noteId);
+      }
+
+      match /tasks/{taskId} {
+        allow get: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(taskId);
+        allow list: if isVerifiedUser() && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(taskId)
+          && isValidExecutiveTask(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(taskId)
+          && isValidExecutiveTask(incoming())
+          && existing().status != 'archived'
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'notes', 'category', 'priority', 'dueDate', 'status', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(taskId);
+      }
+
+      match /meetings/{meetingId} {
+        allow get: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(meetingId);
+        allow list: if isVerifiedUser() && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(meetingId)
+          && isValidExecutiveMeeting(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(meetingId)
+          && isValidExecutiveMeeting(incoming())
+          && existing().status == 'scheduled'
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'startTime', 'endTime', 'location', 'agenda', 'status', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(meetingId);
+      }
+
+      match /scheduledMessages/{messageId} {
+        allow get: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(messageId);
+        allow list: if isVerifiedUser() && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(messageId)
+          && isValidScheduledMessage(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(messageId)
+          && isValidScheduledMessage(incoming())
+          && existing().status == 'scheduled'
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['channel', 'recipient', 'subject', 'body', 'scheduledFor', 'status', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(messageId);
+      }
+
+      match /knowledge/{entryId} {
+        allow get: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(entryId);
+        allow list: if isVerifiedUser() && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(entryId)
+          && isValidKnowledgeEntry(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(entryId)
+          && isValidKnowledgeEntry(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'summary', 'content', 'sourceFilename', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(entryId);
+      }
+
+      match /emailConnectors/{connectorId} {
+        allow get: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(connectorId);
+        allow list: if isVerifiedUser() && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(connectorId)
+          && isValidEmailConnector(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(connectorId)
+          && isValidEmailConnector(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['provider', 'label', 'emailAddress', 'host', 'port', 'useTls', 'status', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(connectorId);
+      }
+
+      match /dailySummaries/{summaryId} {
+        allow get: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(summaryId);
+        allow list: if isVerifiedUser() && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(summaryId)
+          && isValidDailySummary(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(summaryId)
+          && isValidDailySummary(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['focusHeadline', 'summaryText', 'taskCount', 'meetingCount', 'emailCount', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId) && isValidId(summaryId);
+      }
+    }
+  }
+}

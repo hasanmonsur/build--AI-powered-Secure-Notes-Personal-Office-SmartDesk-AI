@@ -1,0 +1,196 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Executive workspace preferences, vault key metadata, and AI engine settings.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "roleTitle": { "type": "string", "maxLength": 120 },
+        "organization": { "type": "string", "maxLength": 120 },
+        "vaultSalt": { "type": "string", "maxLength": 128 },
+        "vaultVerifier": { "type": "string", "maxLength": 256 },
+        "aiMode": { "type": "string", "enum": ["cloud_gemini", "local_ollama"] },
+        "localEndpoint": { "type": "string", "maxLength": 256 },
+        "localModel": { "type": "string", "maxLength": 120 },
+        "deploymentRegion": { "type": "string", "enum": ["us-east", "eu-frankfurt", "on-premise"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "aiMode", "deploymentRegion", "createdAt", "updatedAt"]
+    },
+    "PrivateAccount": {
+      "title": "PrivateAccount",
+      "description": "Isolated PII document storing user email and security preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 256 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "email", "createdAt", "updatedAt"]
+    },
+    "EncryptedNote": {
+      "title": "EncryptedNote",
+      "description": "Client-side AES-256-GCM encrypted personal or business note.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["personal", "business"] },
+        "sensitivity": { "type": "string", "enum": ["standard", "confidential", "restricted"] },
+        "titlePreview": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "ciphertext": { "type": "string", "minLength": 1, "maxLength": 120000 },
+        "iv": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "salt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "pinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "category", "sensitivity", "titlePreview", "ciphertext", "iv", "salt", "pinned", "createdAt", "updatedAt"]
+    },
+    "ExecutiveTask": {
+      "title": "ExecutiveTask",
+      "description": "Action item or strategic deliverable managed by the user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["personal", "business"] },
+        "priority": { "type": "string", "enum": ["high", "medium", "low"] },
+        "status": { "type": "string", "enum": ["todo", "in_progress", "done", "archived"] },
+        "dueDate": { "type": "string", "maxLength": 40 },
+        "source": { "type": "string", "enum": ["manual", "email", "meeting", "document"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "category", "priority", "status", "source", "createdAt", "updatedAt"]
+    },
+    "ExecutiveMeeting": {
+      "title": "ExecutiveMeeting",
+      "description": "Executive meeting agenda and linked briefing details.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "startTime": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "endTime": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "location": { "type": "string", "maxLength": 200 },
+        "agenda": { "type": "string", "maxLength": 4000 },
+        "status": { "type": "string", "enum": ["scheduled", "completed", "cancelled"] },
+        "externalCalendarId": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "startTime", "endTime", "status", "createdAt", "updatedAt"]
+    },
+    "ScheduledMessage": {
+      "title": "ScheduledMessage",
+      "description": "Scheduled executive email or dispatch message.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "channel": { "type": "string", "enum": ["gmail", "corporate_mail", "executive_memo"] },
+        "recipient": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 12000 },
+        "scheduledFor": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "status": { "type": "string", "enum": ["scheduled", "sent", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "channel", "recipient", "subject", "body", "scheduledFor", "status", "createdAt", "updatedAt"]
+    },
+    "KnowledgeEntry": {
+      "title": "KnowledgeEntry",
+      "description": "Curated personal or business knowledge base entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "enum": ["strategy", "legal", "finance", "operations", "personal", "document_analysis"] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 30000 },
+        "sourceFilename": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "category", "summary", "content", "createdAt", "updatedAt"]
+    },
+    "EmailConnector": {
+      "title": "EmailConnector",
+      "description": "Non-Gmail corporate or private email server routing profile (credentials never stored).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "provider": { "type": "string", "enum": ["imap_smtp", "exchange", "proton_bridge", "custom_relay"] },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "emailAddress": { "type": "string", "minLength": 3, "maxLength": 256 },
+        "host": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "port": { "type": "integer" },
+        "useTls": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["configured", "paused"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "provider", "label", "emailAddress", "host", "port", "useTls", "status", "createdAt", "updatedAt"]
+    },
+    "DailySummary": {
+      "title": "DailySummary",
+      "description": "AI-generated intelligent daily work summary snapshot.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "focusHeadline": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "summaryText": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "taskCount": { "type": "integer" },
+        "meetingCount": { "type": "integer" },
+        "emailCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "dateKey", "focusHeadline", "summaryText", "taskCount", "meetingCount", "emailCount", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User executive workspace preferences and AI settings."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateAccount" },
+      "description": "Isolated PII profile record for the authenticated user."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/EncryptedNote" },
+      "description": "Client-side AES-256-GCM encrypted personal and business notes."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/ExecutiveTask" },
+      "description": "Personal and business executive tasks."
+    },
+    "/users/{userId}/meetings/{meetingId}": {
+      "schema": { "$ref": "#/entities/ExecutiveMeeting" },
+      "description": "Scheduled executive meetings and agendas."
+    },
+    "/users/{userId}/scheduledMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ScheduledMessage" },
+      "description": "Scheduled outgoing emails and messages."
+    },
+    "/users/{userId}/knowledge/{entryId}": {
+      "schema": { "$ref": "#/entities/KnowledgeEntry" },
+      "description": "Personal knowledge base entries and saved document analyses."
+    },
+    "/users/{userId}/emailConnectors/{connectorId}": {
+      "schema": { "$ref": "#/entities/EmailConnector" },
+      "description": "External corporate email server connector metadata."
+    },
+    "/users/{userId}/dailySummaries/{summaryId}": {
+      "schema": { "$ref": "#/entities/DailySummary" },
+      "description": "Daily intelligent work summary snapshots."
+    }
+  }
+}
