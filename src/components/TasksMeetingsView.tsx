@@ -7,6 +7,7 @@ import {
   RefreshCw,
   Clock,
   MapPin,
+  Download,
 } from 'lucide-react';
 import { ExecutiveMeeting, ExecutiveTask } from '../types/smartdesk';
 import {
@@ -20,10 +21,19 @@ import {
 import {
   CALENDAR_EVENTS_SCOPE,
   createGoogleCalendarEvent,
+  createGoogleTask,
+  deleteGoogleTask,
+  fetchGoogleTaskLists,
+  fetchGoogleTasks,
   fetchUpcomingCalendarEvents,
   GoogleCalendarEventItem,
+  GoogleTaskItem,
+  GoogleTaskListItem,
   hasWorkspaceScope,
   isInsufficientScopeError,
+  TASKS_READONLY_SCOPE,
+  TASKS_SCOPE,
+  updateGoogleTaskStatus,
 } from '../lib/workspaceApi';
 import { ConfirmDialog } from './ConfirmDialog';
 
@@ -57,6 +67,12 @@ export function TasksMeetingsView({
   const [taskPriority, setTaskPriority] = useState<'high' | 'medium' | 'low'>('medium');
   const [taskDue, setTaskDue] = useState('');
 
+  const [syncTaskToGoogle, setSyncTaskToGoogle] = useState(false);
+  const [taskLists, setTaskLists] = useState<GoogleTaskListItem[]>([]);
+  const [selectedTaskListId, setSelectedTaskListId] = useState('@default');
+  const [googleTasks, setGoogleTasks] = useState<GoogleTaskItem[]>([]);
+  const [syncingTasks, setSyncingTasks] = useState(false);
+
   const [meetingTitle, setMeetingTitle] = useState('');
   const [meetingStart, setMeetingStart] = useState('');
   const [meetingEnd, setMeetingEnd] = useState('');
@@ -77,32 +93,150 @@ export function TasksMeetingsView({
     agenda: string;
   } | null>(null);
   const [creatingCal, setCreatingCal] = useState(false);
+
+  const [confirmGoogleTaskCreate, setConfirmGoogleTaskCreate] = useState<{
+    title: string;
+    category: 'business' | 'personal';
+    priority: 'high' | 'medium' | 'low';
+    dueDate: string;
+    taskListId: string;
+  } | null>(null);
+  const [creatingGoogleTask, setCreatingGoogleTask] = useState(false);
+
+  const [toggleGoogleTaskTarget, setToggleGoogleTaskTarget] = useState<GoogleTaskItem | null>(null);
+  const [updatingGoogleTask, setUpdatingGoogleTask] = useState(false);
+
+  const [deleteGoogleTaskTarget, setDeleteGoogleTaskTarget] = useState<GoogleTaskItem | null>(null);
+  const [deletingGoogleTask, setDeletingGoogleTask] = useState(false);
+
   const [deleteTaskTarget, setDeleteTaskTarget] = useState<ExecutiveTask | null>(null);
   const [deleteMeetingTarget, setDeleteMeetingTarget] = useState<ExecutiveMeeting | null>(null);
+
+  const hasCalendarScope = hasWorkspaceScope(grantedScopes, CALENDAR_EVENTS_SCOPE);
+  const hasTasksReadScope = hasWorkspaceScope(grantedScopes, TASKS_READONLY_SCOPE);
+  const hasTasksWriteScope = hasWorkspaceScope(grantedScopes, TASKS_SCOPE);
+
+  const ensureTasksAuth = async (requireWrite = false): Promise<string | null> => {
+    setError(null);
+    const neededScope = requireWrite ? TASKS_SCOPE : TASKS_READONLY_SCOPE;
+    const hasNeeded = requireWrite ? hasTasksWriteScope : hasTasksReadScope;
+    if (accessToken && (grantedScopes.length === 0 || hasNeeded)) {
+      return accessToken;
+    }
+    try {
+      const res = await onReconnectGoogle();
+      if (!res.accessToken) {
+        setError('Google did not return an access token. Please try authorizing again.');
+        return null;
+      }
+      if (
+        res.grantedScopes.length > 0 &&
+        !hasWorkspaceScope(res.grantedScopes, neededScope)
+      ) {
+        setError(
+          'Google Tasks permission was not granted. In the Google popup, please check the Google Tasks permission boxes before continuing.'
+        );
+        return null;
+      }
+      return res.accessToken;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Google Tasks authorization failed.');
+      return null;
+    }
+  };
+
+  const loadGoogleTasksForList = async (tokenToUse: string, listId: string) => {
+    const items = await fetchGoogleTasks(tokenToUse, listId, 40);
+    setGoogleTasks(items);
+    return items;
+  };
+
+  const handleSyncGoogleTasks = async () => {
+    setError(null);
+    const tokenToUse = await ensureTasksAuth(false);
+    if (!tokenToUse) return;
+    setSyncingTasks(true);
+    try {
+      const lists = await fetchGoogleTaskLists(tokenToUse);
+      setTaskLists(lists);
+      const activeListId =
+        lists.some((l) => l.id === selectedTaskListId)
+          ? selectedTaskListId
+          : (lists[0]?.id ?? '@default');
+      setSelectedTaskListId(activeListId);
+      const items = await loadGoogleTasksForList(tokenToUse, activeListId);
+      setStatusMsg(`Loaded ${items.length} task(s) from Google Tasks.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Google Tasks sync failed.');
+    } finally {
+      setSyncingTasks(false);
+    }
+  };
+
+  const handleChangeTaskList = async (newListId: string) => {
+    setSelectedTaskListId(newListId);
+    const tokenToUse = await ensureTasksAuth(false);
+    if (!tokenToUse) return;
+    setSyncingTasks(true);
+    try {
+      const items = await loadGoogleTasksForList(tokenToUse, newListId);
+      setStatusMsg(`Loaded ${items.length} task(s) from selected Google Task list.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to switch Google Task list.');
+    } finally {
+      setSyncingTasks(false);
+    }
+  };
+
+  const persistSmartDeskTask = async (params: {
+    title: string;
+    category: 'business' | 'personal';
+    priority: 'high' | 'medium' | 'low';
+    dueDate: string;
+    notes?: string;
+    source?: ExecutiveTask['source'];
+  }) => {
+    await createTask(uid, {
+      title: params.title,
+      notes: params.notes ?? '',
+      category: params.category,
+      priority: params.priority,
+      status: 'todo',
+      dueDate: params.dueDate,
+      source: params.source ?? 'manual',
+    });
+    await onTasksChanged();
+  };
 
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!taskTitle.trim()) return;
     setError(null);
-    try {
-      await createTask(uid, {
+    if (syncTaskToGoogle) {
+      const tokenToUse = await ensureTasksAuth(true);
+      if (!tokenToUse) return;
+      setConfirmGoogleTaskCreate({
         title: taskTitle.trim(),
-        notes: '',
         category: taskCategory,
         priority: taskPriority,
-        status: 'todo',
         dueDate: taskDue,
-        source: 'manual',
+        taskListId: selectedTaskListId || '@default',
+      });
+      return;
+    }
+    try {
+      await persistSmartDeskTask({
+        title: taskTitle.trim(),
+        category: taskCategory,
+        priority: taskPriority,
+        dueDate: taskDue,
       });
       setTaskTitle('');
       setTaskDue('');
-      await onTasksChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create task.');
     }
   };
-
-  const hasCalendarScope = hasWorkspaceScope(grantedScopes, CALENDAR_EVENTS_SCOPE);
 
   const ensureCalendarAuth = async (): Promise<string | null> => {
     setError(null);
@@ -209,37 +343,54 @@ export function TasksMeetingsView({
             Tasks & Executive Meetings
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Action tracking combined with Google Calendar meeting synchronization
+            Action tracking with Google Tasks and Google Calendar synchronization
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleSyncCalendar}
-          disabled={syncingCal}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-700 hover:bg-blue-800 text-white whitespace-nowrap shrink-0 disabled:opacity-50"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${syncingCal ? 'animate-spin' : ''}`} />
-          <span>
-            {!accessToken
-              ? 'Connect Calendar'
-              : grantedScopes.length > 0 && !hasCalendarScope
-                ? 'Grant Calendar Permission'
-                : 'Sync Google Calendar'}
-          </span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleSyncGoogleTasks}
+            disabled={syncingTasks}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingTasks ? 'animate-spin' : ''}`} />
+            <span>
+              {!accessToken
+                ? 'Connect Google Tasks'
+                : grantedScopes.length > 0 && !hasTasksReadScope
+                  ? 'Grant Tasks Permission'
+                  : 'Sync Google Tasks'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={handleSyncCalendar}
+            disabled={syncingCal}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-700 hover:bg-blue-800 text-white whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingCal ? 'animate-spin' : ''}`} />
+            <span>
+              {!accessToken
+                ? 'Connect Calendar'
+                : grantedScopes.length > 0 && !hasCalendarScope
+                  ? 'Grant Calendar Permission'
+                  : 'Sync Google Calendar'}
+            </span>
+          </button>
+        </div>
       </div>
 
       {error && (
         <div className="p-3.5 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/50 text-xs text-red-700 dark:text-red-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <p className="font-medium">{error}</p>
-            {(isInsufficientScopeError(error) || /permission/i.test(error)) && (
+            {(isInsufficientScopeError(error) || /permission|scope/i.test(error)) && (
               <p className="text-[11px] opacity-90">
-                Please grant Google Calendar and Gmail scopes by selecting all permission checkboxes in the Google consent screen.
+                Please grant Google Tasks, Calendar, and Gmail scopes by selecting all permission checkboxes in the Google consent screen.
               </p>
             )}
           </div>
-          {(isInsufficientScopeError(error) || /permission/i.test(error)) && (
+          {(isInsufficientScopeError(error) || /permission|scope/i.test(error)) && (
             <button
               type="button"
               onClick={async () => {
@@ -247,30 +398,16 @@ export function TasksMeetingsView({
                 try {
                   const res = await onReconnectGoogle();
                   if (!res.accessToken) return;
-                  if (
-                    res.grantedScopes.length > 0 &&
-                    !hasWorkspaceScope(res.grantedScopes, CALENDAR_EVENTS_SCOPE)
-                  ) {
-                    setError(
-                      'Google Calendar permission was not granted. Please check all permission boxes in the Google popup.'
-                    );
-                    return;
-                  }
-                  setSyncingCal(true);
-                  const events = await fetchUpcomingCalendarEvents(res.accessToken, 12);
-                  setCalendarEvents(events);
-                  setStatusMsg(`Loaded ${events.length} upcoming Google Calendar event(s).`);
+                  setStatusMsg('Google Workspace permissions updated. Click Sync to refresh your data.');
                 } catch (err) {
                   setError(
-                    err instanceof Error ? err.message : 'Google Calendar authorization failed.'
+                    err instanceof Error ? err.message : 'Google Workspace authorization failed.'
                   );
-                } finally {
-                  setSyncingCal(false);
                 }
               }}
               className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-700 hover:bg-red-800 text-white whitespace-nowrap shrink-0"
             >
-              Grant Calendar & Gmail Permissions
+              Grant Google Permissions
             </button>
           )}
         </div>
@@ -341,6 +478,15 @@ export function TasksMeetingsView({
                 className="px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono"
               />
             </div>
+            <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <input
+                type="checkbox"
+                checked={syncTaskToGoogle}
+                onChange={(e) => setSyncTaskToGoogle(e.target.checked)}
+                className="rounded border-slate-300 dark:border-slate-700"
+              />
+              <span>Also create in Google Tasks</span>
+            </label>
             <button
               type="submit"
               className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90"
@@ -350,10 +496,109 @@ export function TasksMeetingsView({
             </button>
           </form>
 
-          <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[420px] overflow-y-auto">
+          {/* Synced Google Tasks Panel */}
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Google Tasks
+                </h3>
+                <span className="text-xs text-slate-400 tabular-nums">
+                  · {googleTasks.length} synced
+                </span>
+              </div>
+              {taskLists.length > 0 && (
+                <select
+                  value={selectedTaskListId}
+                  onChange={(e) => handleChangeTaskList(e.target.value)}
+                  className="px-2.5 py-1 text-[11px] rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                  aria-label="Select Google Task list"
+                >
+                  {taskLists.map((list) => (
+                    <option key={list.id} value={list.id}>
+                      {list.title}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {googleTasks.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
+                Click Sync Google Tasks above to view and manage your Google Tasks lists.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[240px] overflow-y-auto">
+                {googleTasks.map((gt) => (
+                  <div key={gt.id} className="py-2.5 flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={gt.status === 'completed'}
+                        onChange={() => setToggleGoogleTaskTarget(gt)}
+                        className="mt-1 rounded border-slate-300 dark:border-slate-700 text-blue-700"
+                        aria-label={`Toggle Google Task ${gt.title}`}
+                      />
+                      <div className="min-w-0">
+                        <p
+                          className={`text-sm font-medium ${
+                            gt.status === 'completed'
+                              ? 'line-through text-slate-400'
+                              : 'text-slate-900 dark:text-slate-100'
+                          }`}
+                        >
+                          {gt.title}
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                          Google Tasks · {gt.status === 'completed' ? 'Completed' : 'Needs action'}
+                          {gt.due ? ` · Due ${gt.due.slice(0, 10)}` : ''}
+                        </p>
+                        {gt.notes && (
+                          <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
+                            {gt.notes}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await persistSmartDeskTask({
+                            title: gt.title,
+                            notes: gt.notes,
+                            category: 'business',
+                            priority: 'medium',
+                            dueDate: gt.due ? gt.due.slice(0, 10) : '',
+                            source: 'manual',
+                          });
+                          setStatusMsg(`Imported "${gt.title}" into SmartDesk tasks.`);
+                        }}
+                        className="p-1.5 rounded text-slate-400 hover:text-blue-600"
+                        title="Import to SmartDesk tasks"
+                        aria-label={`Import ${gt.title} to SmartDesk`}
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteGoogleTaskTarget(gt)}
+                        className="p-1.5 rounded text-slate-400 hover:text-red-600"
+                        aria-label={`Delete Google Task ${gt.title}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 max-h-[340px] overflow-y-auto">
             {visibleTasks.length === 0 ? (
               <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
-                No tasks in this view.
+                No SmartDesk tasks in this view.
               </p>
             ) : (
               visibleTasks.map((task) => (
@@ -586,6 +831,140 @@ export function TasksMeetingsView({
             setError(err instanceof Error ? err.message : 'Failed to create Google Calendar event.');
           } finally {
             setCreatingCal(false);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmGoogleTaskCreate)}
+        title="Confirm Google Task Creation"
+        description="This will create a new task in your Google Tasks list and save it to SmartDesk."
+        details={
+          confirmGoogleTaskCreate
+            ? [
+                `Task: ${confirmGoogleTaskCreate.title}`,
+                `List: ${
+                  taskLists.find((l) => l.id === confirmGoogleTaskCreate.taskListId)?.title ||
+                  'Default List'
+                }`,
+                confirmGoogleTaskCreate.dueDate
+                  ? `Due: ${confirmGoogleTaskCreate.dueDate}`
+                  : 'No due date',
+              ]
+            : undefined
+        }
+        confirmLabel="Create Google Task"
+        busy={creatingGoogleTask}
+        onCancel={() => setConfirmGoogleTaskCreate(null)}
+        onConfirm={async () => {
+          if (!confirmGoogleTaskCreate) return;
+          setCreatingGoogleTask(true);
+          try {
+            const tokenToUse = await ensureTasksAuth(true);
+            if (!tokenToUse) {
+              setConfirmGoogleTaskCreate(null);
+              return;
+            }
+            await createGoogleTask(tokenToUse, confirmGoogleTaskCreate.taskListId, {
+              title: confirmGoogleTaskCreate.title,
+              dueDate: confirmGoogleTaskCreate.dueDate || undefined,
+            });
+            await persistSmartDeskTask({
+              title: confirmGoogleTaskCreate.title,
+              category: confirmGoogleTaskCreate.category,
+              priority: confirmGoogleTaskCreate.priority,
+              dueDate: confirmGoogleTaskCreate.dueDate,
+            });
+            setConfirmGoogleTaskCreate(null);
+            setTaskTitle('');
+            setTaskDue('');
+            await loadGoogleTasksForList(tokenToUse, confirmGoogleTaskCreate.taskListId);
+            setStatusMsg('Task created in Google Tasks and saved to SmartDesk.');
+          } catch (err) {
+            setConfirmGoogleTaskCreate(null);
+            setError(err instanceof Error ? err.message : 'Failed to create Google Task.');
+          } finally {
+            setCreatingGoogleTask(false);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(toggleGoogleTaskTarget)}
+        title="Confirm Google Task Update"
+        description={
+          toggleGoogleTaskTarget?.status === 'completed'
+            ? 'Reopen this task in Google Tasks?'
+            : 'Mark this task as completed in Google Tasks?'
+        }
+        details={toggleGoogleTaskTarget ? [toggleGoogleTaskTarget.title] : undefined}
+        confirmLabel={
+          toggleGoogleTaskTarget?.status === 'completed' ? 'Reopen Task' : 'Mark Completed'
+        }
+        busy={updatingGoogleTask}
+        onCancel={() => setToggleGoogleTaskTarget(null)}
+        onConfirm={async () => {
+          if (!toggleGoogleTaskTarget) return;
+          setUpdatingGoogleTask(true);
+          try {
+            const tokenToUse = await ensureTasksAuth(true);
+            if (!tokenToUse) {
+              setToggleGoogleTaskTarget(null);
+              return;
+            }
+            const nextStatus =
+              toggleGoogleTaskTarget.status === 'completed' ? 'needsAction' : 'completed';
+            await updateGoogleTaskStatus(
+              tokenToUse,
+              toggleGoogleTaskTarget.taskListId,
+              toggleGoogleTaskTarget.id,
+              nextStatus
+            );
+            const listId = toggleGoogleTaskTarget.taskListId;
+            setToggleGoogleTaskTarget(null);
+            await loadGoogleTasksForList(tokenToUse, listId);
+            setStatusMsg(`Updated Google Task status to ${nextStatus}.`);
+          } catch (err) {
+            setToggleGoogleTaskTarget(null);
+            setError(err instanceof Error ? err.message : 'Failed to update Google Task.');
+          } finally {
+            setUpdatingGoogleTask(false);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteGoogleTaskTarget)}
+        title="Delete Google Task"
+        description="Permanently delete this task from your Google Tasks account?"
+        details={deleteGoogleTaskTarget ? [deleteGoogleTaskTarget.title] : undefined}
+        confirmLabel="Delete from Google Tasks"
+        danger
+        busy={deletingGoogleTask}
+        onCancel={() => setDeleteGoogleTaskTarget(null)}
+        onConfirm={async () => {
+          if (!deleteGoogleTaskTarget) return;
+          setDeletingGoogleTask(true);
+          try {
+            const tokenToUse = await ensureTasksAuth(true);
+            if (!tokenToUse) {
+              setDeleteGoogleTaskTarget(null);
+              return;
+            }
+            await deleteGoogleTask(
+              tokenToUse,
+              deleteGoogleTaskTarget.taskListId,
+              deleteGoogleTaskTarget.id
+            );
+            const listId = deleteGoogleTaskTarget.taskListId;
+            setDeleteGoogleTaskTarget(null);
+            await loadGoogleTasksForList(tokenToUse, listId);
+            setStatusMsg('Deleted task from Google Tasks.');
+          } catch (err) {
+            setDeleteGoogleTaskTarget(null);
+            setError(err instanceof Error ? err.message : 'Failed to delete Google Task.');
+          } finally {
+            setDeletingGoogleTask(false);
           }
         }}
       />

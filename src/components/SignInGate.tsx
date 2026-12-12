@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Lock, MailCheck, FileSearch, Cpu, ShieldCheck, Moon, Sun } from 'lucide-react';
+import { SmartDeskLogo } from './SmartDeskLogo';
+import { OfflineBanner, PWAInstallButton } from './PWAInstallButton';
 
 interface SignInGateProps {
   onSignIn: () => Promise<void>;
@@ -20,10 +22,10 @@ export function SignInGate({
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      <header className="flex items-center justify-between gap-8 px-6 md:px-10 py-4 border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90">
-        <span className="text-lg font-bold tracking-tight whitespace-nowrap shrink-0 font-[family-name:var(--font-display)]">
-          SmartDesk AI
-        </span>
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-4 md:gap-8 px-4 sm:px-6 md:px-10 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
+        <a href="#top" className="shrink-0">
+          <SmartDeskLogo size="md" subtitle="Executive Office" />
+        </a>
         <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
           <a href="#capabilities" className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0">
             Capabilities
@@ -35,7 +37,10 @@ export function SignInGate({
             Private AI
           </a>
         </nav>
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div className="hidden sm:block">
+            <PWAInstallButton />
+          </div>
           <button
             type="button"
             onClick={onToggleDark}
@@ -186,6 +191,75 @@ export function SignInGate({
           </div>
         </section>
       </main>
+
+      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 mt-auto pb-20 md:pb-0">
+        <div className="max-w-[1240px] w-full mx-auto px-6 md:px-10 py-10 grid grid-cols-1 md:grid-cols-3 gap-8">
+          <div className="space-y-2.5">
+            <SmartDeskLogo size="md" subtitle="Encrypted Executive Office" />
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed max-w-xs">
+              Secure digital workspace for executives uniting zero-knowledge encrypted notes, Gmail, Google Calendar, Google Tasks, and private AI intelligence.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-slate-900 dark:text-white">
+              Workspace Modules
+            </p>
+            <ul className="space-y-1.5 text-xs text-slate-500 dark:text-slate-400">
+              <li>
+                <a href="#encryption" className="hover:text-slate-900 dark:hover:text-white transition-colors">
+                  AES-256-GCM Encrypted Vault
+                </a>
+              </li>
+              <li>
+                <a href="#capabilities" className="hover:text-slate-900 dark:hover:text-white transition-colors">
+                  Gmail, Calendar & Tasks Intelligence
+                </a>
+              </li>
+              <li>
+                <a href="#deployment" className="hover:text-slate-900 dark:hover:text-white transition-colors">
+                  Local Models & Enterprise Deployment
+                </a>
+              </li>
+            </ul>
+          </div>
+
+          <div className="space-y-3">
+            <p className="text-xs font-semibold text-slate-900 dark:text-white">
+              Mobile & Desktop App
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              Installable standalone mobile app with offline shell support, AES-256-GCM vault encryption, and session-only Google OAuth.
+            </p>
+            <PWAInstallButton />
+          </div>
+        </div>
+        <div className="border-t border-slate-200 dark:border-slate-800">
+          <div className="max-w-[1240px] w-full mx-auto px-6 md:px-10 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <span>© {new Date().getFullYear()} SmartDesk AI. All rights reserved.</span>
+            <span>Encrypted Personal Office & Executive Suite</span>
+          </div>
+        </div>
+      </footer>
+
+      {/* Mobile App Bottom Action Bar */}
+      <nav
+        aria-label="Mobile quick actions"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-4 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))]"
+      >
+        <div className="flex items-center justify-between gap-2.5 max-w-md mx-auto">
+          <PWAInstallButton />
+          <button
+            type="button"
+            onClick={onSignIn}
+            disabled={loading}
+            className="flex-1 py-2.5 px-4 text-xs font-semibold rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-center whitespace-nowrap disabled:opacity-50"
+          >
+            {loading ? 'Signing in...' : 'Sign in with Google'}
+          </button>
+        </div>
+      </nav>
+      <OfflineBanner />
     </div>
   );
 }

@@ -14,7 +14,10 @@ import {
   LogOut,
   Menu,
   X,
+  LayoutGrid,
 } from 'lucide-react';
+import { SmartDeskLogo } from './components/SmartDeskLogo';
+import { OfflineBanner, PWAInstallButton } from './components/PWAInstallButton';
 import {
   DailySummaryRecord,
   DecryptedNote,
@@ -268,10 +271,14 @@ function SmartDeskApp() {
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col w-[260px] shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-        <div className="px-6 py-5 border-b border-slate-200 dark:border-slate-800">
-          <span className="text-lg font-bold tracking-tight font-[family-name:var(--font-display)] whitespace-nowrap">
-            SmartDesk AI
-          </span>
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => setSection('overview')}
+            className="text-left"
+          >
+            <SmartDeskLogo size="md" subtitle="Executive Vault" />
+          </button>
         </div>
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
@@ -321,6 +328,8 @@ function SmartDeskApp() {
             </div>
           </div>
 
+          <PWAInstallButton variant="full" />
+
           <button
             type="button"
             onClick={() => logoutUser()}
@@ -334,18 +343,18 @@ function SmartDeskApp() {
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden flex">
+        <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-950/50"
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative w-64 max-w-[80vw] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col z-50">
+          <aside className="relative w-72 max-w-[84vw] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col z-50 pb-[env(safe-area-inset-bottom)]">
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-              <span className="text-base font-bold">SmartDesk AI</span>
+              <SmartDeskLogo size="md" subtitle="Mobile Workspace" />
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="p-1.5 rounded-lg text-slate-500"
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white"
                 aria-label="Close navigation menu"
               >
                 <X className="w-4 h-4" />
@@ -363,7 +372,7 @@ function SmartDeskApp() {
                       setSection(item.id);
                       setMobileMenuOpen(false);
                     }}
-                    className={`w-full flex items-center gap-3 px-3 py-2.5 text-xs font-medium rounded-lg ${
+                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-xs font-medium rounded-lg ${
                       active
                         ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-400 font-semibold'
                         : 'text-slate-600 dark:text-slate-400'
@@ -375,7 +384,8 @@ function SmartDeskApp() {
                 );
               })}
             </nav>
-            <div className="p-3 border-t border-slate-200 dark:border-slate-800">
+            <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <PWAInstallButton variant="full" />
               <button
                 type="button"
                 onClick={() => logoutUser()}
@@ -392,7 +402,7 @@ function SmartDeskApp() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar Contract (3 zones) */}
-        <header className="flex items-center justify-between gap-8 px-5 md:px-8 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95">
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-4 px-4 md:px-8 py-3 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -402,12 +412,26 @@ function SmartDeskApp() {
             >
               <Menu className="w-4 h-4" />
             </button>
-            <span className="text-sm font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap truncate">
+            <button
+              type="button"
+              onClick={() => setSection('overview')}
+              className="lg:hidden shrink-0"
+            >
+              <SmartDeskLogo size="sm" subtitle={currentNav.label} />
+            </button>
+            <span className="hidden lg:inline text-sm font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap truncate">
               SmartDesk / <span className="text-slate-900 dark:text-white font-semibold">{currentNav.label}</span>
             </span>
           </div>
 
           <nav className="hidden xl:flex items-center gap-6 text-xs font-medium text-slate-600 dark:text-slate-400">
+            <button
+              type="button"
+              onClick={() => setSection('overview')}
+              className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              Briefing
+            </button>
             <button
               type="button"
               onClick={() => setSection('notes')}
@@ -421,6 +445,13 @@ function SmartDeskApp() {
               className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
               Inbox
+            </button>
+            <button
+              type="button"
+              onClick={() => setSection('tasks_meetings')}
+              className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              Tasks & Calendar
             </button>
             <button
               type="button"
@@ -438,7 +469,10 @@ function SmartDeskApp() {
             </button>
           </nav>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="hidden sm:block">
+              <PWAInstallButton />
+            </div>
             <button
               type="button"
               onClick={() => setDarkMode(!darkMode)}
@@ -450,7 +484,7 @@ function SmartDeskApp() {
             <button
               type="button"
               onClick={() => setSection('notes')}
-              className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+              className="px-3 py-2 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
             >
               {vaultKey ? 'Vault Open' : 'Unlock Notes'}
             </button>
@@ -593,7 +627,105 @@ function SmartDeskApp() {
             />
           )}
         </main>
+
+        <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 mt-auto pb-20 lg:pb-0">
+          <div className="max-w-[1280px] w-full mx-auto px-5 md:px-8 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <SmartDeskLogo size="sm" />
+              <span>·</span>
+              <span>AES-256-GCM Encrypted Office</span>
+              <span>·</span>
+              <span>{profile.aiMode === 'local_ollama' ? 'Local AI Mode' : 'Cloud AI Mode'}</span>
+            </div>
+
+            <nav className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={() => setSection('notes')}
+                className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap"
+              >
+                Notes Vault
+              </button>
+              <button
+                type="button"
+                onClick={() => setSection('inbox')}
+                className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap"
+              >
+                Gmail & Mail
+              </button>
+              <button
+                type="button"
+                onClick={() => setSection('tasks_meetings')}
+                className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap"
+              >
+                Tasks & Calendar
+              </button>
+              <button
+                type="button"
+                onClick={() => setSection('ai_deployment')}
+                className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap"
+              >
+                Private AI
+              </button>
+              <span className="text-slate-400 dark:text-slate-500 whitespace-nowrap">
+                © {new Date().getFullYear()} SmartDesk AI
+              </span>
+            </nav>
+          </div>
+        </footer>
       </div>
+
+      {/* Native-Style Mobile App Bottom Tab Navigation */}
+      <nav
+        aria-label="Mobile app bottom navigation"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="grid grid-cols-5 h-16 max-w-lg mx-auto">
+          {[
+            { id: 'overview' as const, label: 'Briefing', icon: LayoutDashboard },
+            { id: 'notes' as const, label: 'Vault', icon: Lock },
+            { id: 'inbox' as const, label: 'Inbox', icon: Mail },
+            { id: 'tasks_meetings' as const, label: 'Tasks', icon: CheckSquare },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = section === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSection(tab.id)}
+                className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors ${
+                  active
+                    ? 'text-blue-700 dark:text-blue-400 font-semibold'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {active && (
+                  <span className="absolute top-0 inset-x-4 h-0.5 bg-blue-700 dark:bg-blue-400 rounded-b-full" />
+                )}
+                <Icon className="w-5 h-5" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors ${
+              ['scheduled', 'documents', 'knowledge', 'ai_deployment'].includes(section)
+                ? 'text-blue-700 dark:text-blue-400 font-semibold'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            {['scheduled', 'documents', 'knowledge', 'ai_deployment'].includes(section) && (
+              <span className="absolute top-0 inset-x-4 h-0.5 bg-blue-700 dark:bg-blue-400 rounded-b-full" />
+            )}
+            <LayoutGrid className="w-5 h-5" />
+            <span>More</span>
+          </button>
+        </div>
+      </nav>
+      <OfflineBanner />
     </div>
   );
 }

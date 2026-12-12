@@ -3,6 +3,8 @@ import { EmailMessageItem } from '../types/smartdesk';
 export const GMAIL_READONLY_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
 export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
 export const CALENDAR_EVENTS_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
+export const TASKS_SCOPE = 'https://www.googleapis.com/auth/tasks';
+export const TASKS_READONLY_SCOPE = 'https://www.googleapis.com/auth/tasks.readonly';
 
 export function hasWorkspaceScope(grantedScopes: string[], requiredScope: string): boolean {
   if (grantedScopes.includes(requiredScope)) return true;
@@ -16,6 +18,9 @@ export function hasWorkspaceScope(grantedScopes: string[], requiredScope: string
     requiredScope === CALENDAR_EVENTS_SCOPE &&
     grantedScopes.includes('https://www.googleapis.com/auth/calendar')
   ) {
+    return true;
+  }
+  if (requiredScope === TASKS_READONLY_SCOPE && grantedScopes.includes(TASKS_SCOPE)) {
     return true;
   }
   return false;
@@ -234,4 +239,180 @@ export async function createGoogleCalendarEvent(
     description: ev.description || '',
     htmlLink: ev.htmlLink,
   };
+}
+
+export interface GoogleTaskListItem {
+  id: string;
+  title: string;
+  updated?: string;
+}
+
+export interface GoogleTaskItem {
+  id: string;
+  taskListId: string;
+  title: string;
+  notes: string;
+  status: 'needsAction' | 'completed';
+  due?: string;
+  updated?: string;
+  webViewLink?: string;
+}
+
+export async function fetchGoogleTaskLists(
+  accessToken: string
+): Promise<GoogleTaskListItem[]> {
+  const res = await fetch(
+    'https://tasks.googleapis.com/tasks/v1/users/@me/lists?maxResults=25',
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData?.error?.message || `Google Tasks lists fetch failed (${res.status})`);
+  }
+  const json = await res.json();
+  const items = Array.isArray(json.items) ? json.items : [];
+  return items.map((list: Record<string, unknown>) => ({
+    id: String(list.id ?? '@default'),
+    title: String(list.title ?? 'My Tasks'),
+    updated: typeof list.updated === 'string' ? list.updated : undefined,
+  }));
+}
+
+export async function fetchGoogleTasks(
+  accessToken: string,
+  taskListId = '@default',
+  maxResults = 40
+): Promise<GoogleTaskItem[]> {
+  const res = await fetch(
+    `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(
+      taskListId
+    )}/tasks?showCompleted=true&showHidden=true&maxResults=${maxResults}`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData?.error?.message || `Google Tasks fetch failed (${res.status})`);
+  }
+  const json = await res.json();
+  const items = Array.isArray(json.items) ? json.items : [];
+  return items
+    .filter((t: Record<string, unknown>) => !t.deleted)
+    .map((t: Record<string, unknown>) => ({
+      id: String(t.id ?? ''),
+      taskListId,
+      title: String(t.title ?? '(Untitled Task)'),
+      notes: String(t.notes ?? ''),
+      status: t.status === 'completed' ? 'completed' : 'needsAction',
+      due: typeof t.due === 'string' ? t.due : undefined,
+      updated: typeof t.updated === 'string' ? t.updated : undefined,
+      webViewLink: typeof t.webViewLink === 'string' ? t.webViewLink : undefined,
+    }));
+}
+
+export async function createGoogleTask(
+  accessToken: string,
+  taskListId: string,
+  params: { title: string; notes?: string; dueDate?: string }
+): Promise<GoogleTaskItem> {
+  const body: Record<string, unknown> = {
+    title: params.title,
+  };
+  if (params.notes?.trim()) {
+    body.notes = params.notes.trim();
+  }
+  if (params.dueDate) {
+    body.due = `${params.dueDate}T00:00:00.000Z`;
+  }
+
+  const res = await fetch(
+    `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(taskListId)}/tasks`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    }
+  );
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData?.error?.message || `Failed to create Google Task (${res.status})`);
+  }
+  const t = await res.json();
+  return {
+    id: String(t.id ?? ''),
+    taskListId,
+    title: String(t.title ?? params.title),
+    notes: String(t.notes ?? ''),
+    status: t.status === 'completed' ? 'completed' : 'needsAction',
+    due: typeof t.due === 'string' ? t.due : undefined,
+    updated: typeof t.updated === 'string' ? t.updated : undefined,
+    webViewLink: typeof t.webViewLink === 'string' ? t.webViewLink : undefined,
+  };
+}
+
+export async function updateGoogleTaskStatus(
+  accessToken: string,
+  taskListId: string,
+  taskId: string,
+  status: 'needsAction' | 'completed'
+): Promise<GoogleTaskItem> {
+  const payload =
+    status === 'completed'
+      ? { status: 'completed' }
+      : { status: 'needsAction', completed: null };
+
+  const res = await fetch(
+    `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(
+      taskListId
+    )}/tasks/${encodeURIComponent(taskId)}`,
+    {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData?.error?.message || `Failed to update Google Task (${res.status})`);
+  }
+  const t = await res.json();
+  return {
+    id: String(t.id ?? taskId),
+    taskListId,
+    title: String(t.title ?? ''),
+    notes: String(t.notes ?? ''),
+    status: t.status === 'completed' ? 'completed' : 'needsAction',
+    due: typeof t.due === 'string' ? t.due : undefined,
+    updated: typeof t.updated === 'string' ? t.updated : undefined,
+    webViewLink: typeof t.webViewLink === 'string' ? t.webViewLink : undefined,
+  };
+}
+
+export async function deleteGoogleTask(
+  accessToken: string,
+  taskListId: string,
+  taskId: string
+): Promise<void> {
+  const res = await fetch(
+    `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(
+      taskListId
+    )}/tasks/${encodeURIComponent(taskId)}`,
+    {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData?.error?.message || `Failed to delete Google Task (${res.status})`);
+  }
 }
